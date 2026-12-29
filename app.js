@@ -14,27 +14,56 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 0.94;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 wrap.appendChild(renderer.domElement);
 
-// 2. Scene + Procedural Studio HDRI Environment
+// 2. Scene + Custom PS4-Grade Studio Softbox HDRI Environment (real specular softboxes for eyes, silk & skin!)
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x2d2c30);
-scene.fog = new THREE.FogExp2(0x2d2c30, 0.042);
+scene.background = new THREE.Color(0x16151a);
+scene.fog = new THREE.FogExp2(0x16151a, 0.055);
 
-const pmrem = new THREE.PMREMGenerator(renderer);
-const envTex = pmrem.fromScene(new RoomEnvironment(), 0.035).texture;
+function createCinemaStudioEnv(renderer) {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x0c0b10);
+  const addBox = (w, h, color, intensity, pos, look = [0, 1.1, 0]) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide })
+    );
+    m.position.set(...pos);
+    m.lookAt(...look);
+    envScene.add(m);
+  };
+  // Key warm beauty softbox (creates crisp window eye catchlight + cheekbone sculpt)
+  addBox(3.4, 4.2, 0xfff1e2, 4.6, [-3.6, 2.9, 3.8], [0, 1.35, 0]);
+  // Subtle cool fill softbox (far right)
+  addBox(3.8, 3.6, 0xcadfff, 1.5, [4.6, 2.0, 2.4], [0, 1.2, 0]);
+  // Overhead hairlight strip (gives silky PS4 hair-ribbon sheen!)
+  addBox(4.5, 1.4, 0xfff6ed, 2.6, [0.0, 5.2, -0.4], [0, 1.5, 0]);
+  // Twin edge rim strips (sculpts wine-red qipao silhouette & shoulders)
+  addBox(1.8, 5.0, 0xffe0be, 4.8, [3.2, 2.3, -3.5], [0, 1.1, 0]);
+  addBox(1.8, 5.0, 0xb8d4ff, 3.4, [-3.4, 2.1, -3.2], [0, 1.1, 0]);
+  // Subtle warm bounce floor
+  addBox(10, 10, 0x2a2528, 0.8, [0, -0.5, 0], [0, 1, 0]);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const rt = pmrem.fromScene(envScene, 0.04);
+  pmrem.dispose();
+  return rt.texture;
+}
+const envTex = createCinemaStudioEnv(renderer);
 scene.environment = envTex;
 
 // Camera + Hybrid Orbit & Free-Fly (WASD + QE + Mobile Touch)
 const isMobilePortrait = () => window.innerWidth / Math.max(1, window.innerHeight) < 0.78;
 const camera = new THREE.PerspectiveCamera(isMobilePortrait() ? 38 : 34, window.innerWidth / window.innerHeight, 0.05, 80);
-camera.position.set(0.0, 1.06, isMobilePortrait() ? 3.25 : 3.05);
+camera.position.set(0.0, 1.02, isMobilePortrait() ? 3.55 : 3.05);
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0.0, 0.96, 0.0);
+controls.target.set(0.0, isMobilePortrait() ? 0.88 : 0.96, 0.0);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 controls.minDistance = 0.28;
@@ -43,76 +72,94 @@ controls.maxPolarAngle = Math.PI * 0.52;
 controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 controls.update();
 
-// Sleek Studio Stage Floor with Soft Shadow Catcher + Subtle Reflection Ring
+// Sleek Studio Stage Floor (satin dark basalt catching soft spotlight + shadows)
 const floorGeo = new THREE.CircleGeometry(14, 72);
-const floorMat = new THREE.MeshStandardMaterial({ color: 0x353439, roughness: 0.78, metalness: 0.08 });
+const floorMat = new THREE.MeshStandardMaterial({ color: 0x1e1d22, roughness: 0.42, metalness: 0.16, envMapIntensity: 0.55 });
 const floor = new THREE.Mesh(floorGeo, floorMat);
 floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
 
+// Soft radial ground contact AO disc under feet
+const aoCanvas = document.createElement('canvas'); aoCanvas.width = 128; aoCanvas.height = 128;
+const aoCtx = aoCanvas.getContext('2d');
+const aoGrad = aoCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
+aoGrad.addColorStop(0, 'rgba(0,0,0,0.52)');
+aoGrad.addColorStop(0.55, 'rgba(0,0,0,0.22)');
+aoGrad.addColorStop(1, 'rgba(0,0,0,0.0)');
+aoCtx.fillStyle = aoGrad; aoCtx.fillRect(0, 0, 128, 128);
+const aoTex = new THREE.CanvasTexture(aoCanvas);
+const aoDisc = new THREE.Mesh(
+  new THREE.PlaneGeometry(1.15, 1.15),
+  new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, depthWrite: false })
+);
+aoDisc.rotation.x = -Math.PI / 2;
+aoDisc.position.y = 0.0015;
+scene.add(aoDisc);
+
 // Subtle pedestal accent ring
-const ringGeo = new THREE.RingGeometry(0.68, 0.70, 64);
-const ringMat = new THREE.MeshBasicMaterial({ color: 0xc89b54, transparent: true, opacity: 0.28, side: THREE.DoubleSide });
+const ringGeo = new THREE.RingGeometry(0.66, 0.678, 72);
+const ringMat = new THREE.MeshBasicMaterial({ color: 0xd4a45c, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
 const ring = new THREE.Mesh(ringGeo, ringMat);
 ring.rotation.x = -Math.PI / 2;
-ring.position.y = 0.002;
+ring.position.y = 0.0025;
 scene.add(ring);
 
-// 3. Light Rig (Rotatable Group so user can spin lights around Character live!)
+// 3. Cinema Sculpted 3-Point Light Rig (Rotatable Group so user can spin lights around live!)
 const lightRig = new THREE.Group();
 scene.add(lightRig);
 
-const hemiLight = new THREE.HemisphereLight(0xfff8f0, 0x38343c, 0.55);
+const hemiLight = new THREE.HemisphereLight(0xffeede, 0x1b1922, 0.28);
 scene.add(hemiLight);
 
-const keyLight = new THREE.DirectionalLight(0xfff4ea, 2.35);
-keyLight.position.set(-2.2, 3.2, 2.6);
+const keyLight = new THREE.DirectionalLight(0xfff0de, 2.05);
+keyLight.position.set(-2.6, 3.1, 2.3);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
 keyLight.shadow.camera.near = 0.5;
 keyLight.shadow.camera.far = 12;
-keyLight.shadow.camera.left = -1.6;
-keyLight.shadow.camera.right = 1.6;
-keyLight.shadow.camera.top = 2.4;
-keyLight.shadow.camera.bottom = -0.4;
-keyLight.shadow.bias = -0.00035;
-keyLight.shadow.normalBias = 0.015;
+keyLight.shadow.camera.left = -1.5;
+keyLight.shadow.camera.right = 1.5;
+keyLight.shadow.camera.top = 2.3;
+keyLight.shadow.camera.bottom = -0.3;
+keyLight.shadow.bias = -0.00025;
+keyLight.shadow.normalBias = 0.012;
+keyLight.shadow.radius = 2.8;
 lightRig.add(keyLight);
 
-const fillLight = new THREE.DirectionalLight(0xdceaff, 0.95);
-fillLight.position.set(2.8, 1.9, 2.2);
+const fillLight = new THREE.DirectionalLight(0xc4dbff, 0.36);
+fillLight.position.set(2.9, 1.6, 1.8);
 lightRig.add(fillLight);
 
-const rimLightL = new THREE.SpotLight(0xffe6cc, 8.5, 10, Math.PI / 3.5, 0.6, 1.4);
-rimLightL.position.set(1.8, 2.6, -2.4);
-rimLightL.target.position.set(0, 1.3, 0);
+const rimLightL = new THREE.SpotLight(0xffdfb8, 12.5, 10, Math.PI / 3.4, 0.65, 1.4);
+rimLightL.position.set(1.9, 2.6, -2.3);
+rimLightL.target.position.set(0, 1.25, 0);
 lightRig.add(rimLightL); lightRig.add(rimLightL.target);
 
-const rimLightR = new THREE.SpotLight(0xdbe8ff, 6.0, 10, Math.PI / 3.5, 0.6, 1.4);
-rimLightR.position.set(-1.9, 2.2, -2.2);
-rimLightR.target.position.set(0, 1.2, 0);
+const rimLightR = new THREE.SpotLight(0xbed6ff, 8.5, 10, Math.PI / 3.4, 0.65, 1.4);
+rimLightR.position.set(-2.0, 2.2, -2.2);
+rimLightR.target.position.set(0, 1.15, 0);
 lightRig.add(rimLightR); lightRig.add(rimLightR.target);
 
-const eyeCatchLight = new THREE.PointLight(0xffffff, 0.85, 3.2, 1.6);
-eyeCatchLight.position.set(-0.45, 1.78, 1.15);
+const eyeCatchLight = new THREE.PointLight(0xfff7ef, 0.65, 2.8, 1.8);
+eyeCatchLight.position.set(-0.42, 1.76, 1.05);
 lightRig.add(eyeCatchLight);
 
 const LIGHT_PRESETS = {
   studio: {
-    bg: 0x38373b, floor: 0x414045, hemi: [0xfff8f2, 0x444248, 0.62],
-    key: [0xfff5ec, 2.35], fill: [0xe4efff, 0.95], rimL: [0xffead6, 8.0], rimR: [0xdde9ff, 6.0], envI: 0.72
+    bg: 0x18171c, floor: 0x201f25, hemi: [0xffeede, 0x1d1b24, 0.28],
+    key: [0xfff0de, 2.05], fill: [0xc4dbff, 0.36], rimL: [0xffdfb8, 12.5], rimR: [0xbed6ff, 8.5], envI: 0.58
   },
   redcarpet: {
-    bg: 0x1c1416, floor: 0x24191b, hemi: [0xffe7cc, 0x2c181a, 0.50],
-    key: [0xffd8ad, 2.85], fill: [0xffb89c, 0.75], rimL: [0xffb454, 14.0], rimR: [0xd9485e, 9.0], envI: 0.65
+    bg: 0x160e10, floor: 0x1e1316, hemi: [0xffd8b4, 0x221013, 0.26],
+    key: [0xffcc94, 2.35], fill: [0xffa484, 0.32], rimL: [0xffb04c, 16.0], rimR: [0xe03e5a, 10.5], envI: 0.52
   },
   combat: {
-    bg: 0x0e141e, floor: 0x131b26, hemi: [0x9ec5ff, 0x1b1524, 0.48],
-    key: [0xcce6ff, 2.55], fill: [0x6e9eff, 0.85], rimL: [0xff3b7d, 16.0], rimR: [0x3ce8ff, 15.0], envI: 0.58
+    bg: 0x0b1019, floor: 0x101723, hemi: [0x92beff, 0x140f1d, 0.26],
+    key: [0xc2e2ff, 2.15], fill: [0x6094ff, 0.40], rimL: [0xff3278, 18.0], rimR: [0x30e4ff, 16.0], envI: 0.48
   }
 };
-let curEnvIntensity = 0.72;
+let curEnvIntensity = 0.58;
 let modelRoot = null;
 
 function applyLightingPreset(id) {
@@ -161,11 +208,12 @@ const ANIM_LABELS = {
 
 const loader = new GLTFLoader();
 loader.load(
-  './assets/qipao_web3d.glb',
+  './assets/qipao_web3d.glb?v=2',
   (gltf) => {
     modelRoot = gltf.scene;
     scene.add(modelRoot);
 
+    const twoPassHairQueue = [];
     modelRoot.traverse((obj) => {
       if (!obj.isMesh) return;
       obj.castShadow = true;
@@ -176,53 +224,154 @@ loader.load(
         morphMeshes.push(obj);
       }
 
+      const upgradePhysical = (src) => {
+        if (src.isMeshPhysicalMaterial) return src;
+        const pm = new THREE.MeshPhysicalMaterial({
+          name: src.name, color: src.color.clone(), map: src.map,
+          normalMap: src.normalMap, normalScale: src.normalScale ? src.normalScale.clone() : new THREE.Vector2(1, 1),
+          roughnessMap: src.roughnessMap, metalnessMap: src.metalnessMap,
+          aoMap: src.aoMap, alphaMap: src.alphaMap,
+          roughness: src.roughness, metalness: src.metalness,
+          transparent: src.transparent, opacity: src.opacity, side: src.side,
+        });
+        return pm;
+      };
+
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      mats.forEach((m, idx) => {
-        if (!m) return;
-        const mn = (m.name || '').toLowerCase();
-        // AAA Stochastic Alpha-to-Coverage for feathered jet-black silk hair cards -> ZERO sorting glitches + ZERO silver sheen!
-        if (mn.includes('hair_cards')) {
+      const newMats = mats.map((origM) => {
+        if (!origM) return origM;
+        const mn = (origM.name || '').toLowerCase();
+        const m = upgradePhysical(origM);
+        // Enable anisotropy on all diffuse/normal textures for crisp close-up detail
+        const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        [m.map, m.normalMap, m.roughnessMap].forEach(tex => { if (tex) tex.anisotropy = maxAniso; });
+
+        // PS4-grade 2-Pass Feathered Hair (Pass 1 opaque alphaTest core + Pass 2 silky transparent edge!)
+        if (mn.includes('hair_cards_dense')) {
           m.transparent = false;
-          m.alphaHash = true;
-          m.depthWrite = true;
-          m.side = THREE.DoubleSide;
-          m.roughness = 0.46;
-          m.metalness = 0.0;
-          m.envMapIntensity = 0.22;
-          m.needsUpdate = true;
-        } else if (mn.includes('hair_scalp') || mn.includes('hair_bun')) {
-          m.roughness = 0.62;
-          m.metalness = 0.0;
-          m.envMapIntensity = 0.18;
-          m.needsUpdate = true;
-        } else if (mn.includes('eyelash')) {
-          m.transparent = false;
-          m.alphaHash = true;
+          m.alphaHash = false;
+          m.alphaTest = 0.58;
           m.depthWrite = true;
           m.side = THREE.DoubleSide;
           m.roughness = 0.40;
+          m.metalness = 0.0;
+          m.sheen = 0.38;
+          m.sheenRoughness = 0.34;
+          m.sheenColor = new THREE.Color(0x3a2d26);
+          m.normalScale.set(1.0, 1.0);
+          m.envMapIntensity = 0.24;
+          m.needsUpdate = true;
+          twoPassHairQueue.push({ obj, mat: m });
+        } else if (mn.includes('hair_cards_wisps') || mn.includes('hair_cards')) {
+          m.transparent = true;
+          m.alphaHash = false;
+          m.alphaTest = 0.01;
+          m.depthWrite = false;
+          m.opacity = 0.85;
+          m.side = THREE.DoubleSide;
+          m.roughness = 0.44;
+          m.metalness = 0.0;
+          m.envMapIntensity = 0.20;
+          obj.renderOrder = 3;
+          m.needsUpdate = true;
+        } else if (mn.includes('hair_scalp') || mn.includes('hair_bun')) {
+          m.roughness = 0.54;
+          m.metalness = 0.0;
+          m.sheen = 0.24;
+          m.sheenRoughness = 0.44;
+          m.sheenColor = new THREE.Color(0x281f1a);
           m.envMapIntensity = 0.20;
           m.needsUpdate = true;
+        } else if (mn.includes('eyelash')) {
+          m.transparent = true;
+          m.alphaHash = false;
+          m.alphaTest = 0.03;
+          m.depthWrite = false;
+          m.side = THREE.DoubleSide;
+          m.roughness = 0.42;
+          m.envMapIntensity = 0.16;
+          obj.renderOrder = 4;
+          m.needsUpdate = true;
         } else if (mn.includes('cornea') || mn.includes('eye_l') || mn.includes('eye_r')) {
-          // Luminous warm chestnut-brown Character iris + wet glossy catchlight directly on eye/cornea!
+          // Wet glossy PS4 cinema eye reflection + crisp softbox catchlights
           m.transparent = false;
-          m.roughness = 0.05;
+          m.roughness = 0.03;
           m.metalness = 0.0;
-          if ('clearcoat' in m) { m.clearcoat = 1.0; m.clearcoatRoughness = 0.02; }
-          m.envMapIntensity = 1.45;
+          m.clearcoat = 1.0;
+          m.clearcoatRoughness = 0.01;
+          m.ior = 1.42;
+          m.envMapIntensity = 1.75;
           m.needsUpdate = true;
         } else if (mn.includes('skin')) {
-          m.roughness = Math.max(0.46, m.roughness || 0.48);
+          // Natural matte-satin film skin: soft warm SSS peach-fuzz sheen + subtle pore micro-normal (zero oily plastic shine!)
+          m.color.setHex(0xf4e6dc);
+          m.roughness = 0.52;
           m.metalness = 0.0;
-          m.envMapIntensity = curEnvIntensity * 0.60;
+          m.clearcoat = 0.04;
+          m.clearcoatRoughness = 0.54;
+          m.specularIntensity = 0.36;
+          m.sheen = 0.42;
+          m.sheenRoughness = 0.68;
+          m.sheenColor = new THREE.Color(0xffc7ae);
+          m.normalScale.set(0.42, 0.42);
+          m.envMapIntensity = curEnvIntensity * 0.46;
           m.needsUpdate = true;
         } else if (mn.includes('qipao_silk')) {
+          // Couture woven wine-crimson silk damask: rich velvet grazing sheen + woven brocade texture (not latex shiny!)
           m.side = THREE.DoubleSide;
-          m.envMapIntensity = 0.85;
+          m.roughness = 0.48;
+          m.sheen = 1.0;
+          m.sheenRoughness = 0.38;
+          m.sheenColor = new THREE.Color(0xff6b7c);
+          m.clearcoat = 0.04;
+          m.clearcoatRoughness = 0.55;
+          m.normalScale.set(0.95, 0.95);
+          m.envMapIntensity = 0.72;
+          m.needsUpdate = true;
+        } else if (mn.includes('goldpiping')) {
+          m.color.setHex(0xe0b462);
+          m.metalness = 0.90;
+          m.roughness = 0.26;
+          m.envMapIntensity = 1.45;
+          m.needsUpdate = true;
+        } else if (mn.includes('heels_satin')) {
+          m.roughness = 0.28;
+          m.clearcoat = 0.55;
+          m.clearcoatRoughness = 0.18;
+          m.envMapIntensity = 1.05;
           m.needsUpdate = true;
         }
+        return m;
       });
+      obj.material = Array.isArray(obj.material) ? newMats : newMats[0];
     });
+
+    // Attach Pass-2 silky transparent feathered hair layer sharing the exact same skeleton (zero sorting glitches + ultra-soft hairline!)
+    for (const { obj, mat } of twoPassHairQueue) {
+      if (!obj.parent) continue;
+      const softMat = mat.clone();
+      softMat.transparent = true;
+      softMat.alphaTest = 0.01;
+      softMat.depthWrite = false;
+      softMat.opacity = 0.92;
+      softMat.needsUpdate = true;
+      let pass2;
+      if (obj.isSkinnedMesh) {
+        pass2 = new THREE.SkinnedMesh(obj.geometry, softMat);
+        pass2.bind(obj.skeleton, obj.bindMatrix);
+      } else {
+        pass2 = new THREE.Mesh(obj.geometry, softMat);
+      }
+      pass2.name = obj.name + '_SoftEdgePass';
+      pass2.position.copy(obj.position);
+      pass2.quaternion.copy(obj.quaternion);
+      pass2.scale.copy(obj.scale);
+      pass2.castShadow = false;
+      pass2.receiveShadow = true;
+      pass2.frustumCulled = false;
+      pass2.renderOrder = 2;
+      obj.parent.add(pass2);
+    }
 
     // Bind all exported looping animations
     const animBtnsWrap = document.getElementById('anim-btns');
@@ -296,14 +445,16 @@ function goCamera(key) {
   if (!p) return;
   curCamKey = key;
   const targetPos = p.pos.clone();
+  const targetLook = p.tgt.clone();
   if (isMobilePortrait()) {
-    const scale = (key === 'face' || key === 'r3q') ? 1.28 : 1.08;
-    targetPos.sub(p.tgt).multiplyScalar(scale).add(p.tgt);
+    const scale = (key === 'face' || key === 'r3q') ? 1.28 : 1.18;
+    if (key === 'front' || key === 'side' || key === 'back') targetLook.y -= 0.06;
+    targetPos.sub(targetLook).multiplyScalar(scale).add(targetLook);
   }
   camGlide = {
     t: 0, dur: 0.55,
     p0: camera.position.clone(), p1: targetPos,
-    t0: controls.target.clone(), t1: p.tgt.clone()
+    t0: controls.target.clone(), t1: targetLook
   };
   document.querySelectorAll('button[data-cam]').forEach(b => b.classList.toggle('active', b.dataset.cam === key));
 }
